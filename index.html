@@ -257,6 +257,8 @@ function listScreen() {
   h += `</div>`;
   if (!day.closed) h += `<button class="warn" data-act="close-open">Close the day</button>`;
   else h += `<button class="go" data-act="save">Save day file</button>`;
+  h += `<button class="small" data-act="switch">Load another run file</button>
+    <div class="dim">This day stays saved on the phone; loading its run file again brings it back.</div>`;
   h += bar();
   return h;
 }
@@ -340,6 +342,10 @@ function act(d) {
       logTap(null, "day_close"); day.closed = now().iso; saveDay(); saveFile(); break;
     }
     case "save": saveFile(); break;
+    case "switch": {
+      logTap(null, "switch_run"); saveDay();
+      localStorage.removeItem(KEY_CURRENT); day = null; view = { screen: "start", stop: 0, msg: null }; render(); break;
+    }
     case "newday": {
       if (!day.closed) return;
       localStorage.removeItem(KEY_CURRENT); day = null; view = { screen: "start", stop: 0, msg: null }; render(); break;

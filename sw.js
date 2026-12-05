@@ -1,6 +1,6 @@
 // Run Page offline worker (WS-J3 v1). Keeps the page's own files on the
 // phone so it opens with no signal. It never stores run data.
-const CACHE = "runpage-v1";
+const CACHE = "runpage-v2";
 const FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", e => {
