@@ -1,0 +1,53 @@
+{
+  "format": "run-file-1",
+  "run_date": "2026-12-06",
+  "outcomes": {
+    "CHECK": ["OK", "Fault reported", "Could not check"],
+    "JOB": ["Done", "Part done", "Not possible"],
+    "CASH": ["Collected", "Not collected"],
+    "not_done": ["Closed", "No access", "Customer cancelled", "Out of time", "Other"],
+    "af_levels": ["Full", "3/4", "1/2", "1/4", "Empty"]
+  },
+  "stops": [
+    {
+      "id": "S01",
+      "name": "Test Stop One Cafe",
+      "address": "Princes Street, Edinburgh",
+      "tasks": [],
+      "af_units": 2,
+      "note": "Made-up test stop"
+    },
+    {
+      "id": "S02",
+      "name": "Test Stop Two Bar",
+      "address": "Royal Mile, Edinburgh",
+      "tasks": [{ "type": "CHECK", "note": "Check unit 1 is working" }],
+      "af_units": 1,
+      "note": ""
+    },
+    {
+      "id": "S03",
+      "name": "Test Stop Three Gym",
+      "address": "Leith Walk, Edinburgh",
+      "tasks": [{ "type": "JOB", "note": "Replace unit 3 bracket" }, { "type": "CASH", "note": "Collect for last month" }],
+      "af_units": 3,
+      "note": "Made-up test stop"
+    },
+    {
+      "id": "S04",
+      "name": "Test Stop Four Office",
+      "address": "George Street, Edinburgh",
+      "tasks": [],
+      "af_units": 0,
+      "note": "No A/F at this stop"
+    },
+    {
+      "id": "S05",
+      "name": "Test Stop Five Salon",
+      "address": "Morningside Road, Edinburgh",
+      "tasks": [{ "type": "CASH", "note": "Collect" }],
+      "af_units": 1,
+      "note": ""
+    }
+  ]
+}

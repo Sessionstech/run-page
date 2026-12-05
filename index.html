@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>Run Page</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #111; --card: #1d1d1d; --line: #333; --text: #f2f2f2; --dim: #a8a8a8;
+    --go: #1f8a4c; --stop: #b3261e; --warn: #c77c02; --sel: #2f6fdb; --btn: #2a2a2a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 18px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 12px 12px 120px; max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 4px 0 12px; }
+  h2 { font-size: 20px; margin: 0 0 6px; }
+  .dim { color: var(--dim); font-size: 15px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 0 0 12px; }
+  button, .btn { display: block; width: 100%; min-height: 64px; border: 0; border-radius: 10px;
+    background: var(--btn); color: var(--text); font: inherit; font-weight: 600; font-size: 20px;
+    margin: 8px 0; padding: 10px 12px; text-align: center; text-decoration: none; cursor: pointer; }
+  button:disabled { opacity: .35; }
+  .go { background: var(--go); }
+  .stop { background: var(--stop); }
+  .warn { background: var(--warn); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row > button { flex: 1 1 30%; min-height: 56px; font-size: 17px; margin: 4px 0; }
+  .sel { background: var(--sel) !important; }
+  .stamp { font-size: 26px; font-weight: 700; text-align: center; padding: 10px 0; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 14px; font-weight: 700; margin-right: 6px; }
+  .t-CHECK { background: #3c4fa8; } .t-JOB { background: #7a3ca8; } .t-CASH { background: #2f7a3c; }
+  .s-done { color: #6fdc9a; } .s-notdone { color: #ff8a80; } .s-open { color: var(--dim); }
+  textarea, input[type=text] { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: #0c0c0c; color: var(--text); }
+  textarea { min-height: 70px; }
+  .list button { text-align: left; min-height: 52px; font-size: 17px; font-weight: 500; }
+  .err { background: #3a1210; border: 1px solid var(--stop); border-radius: 10px; padding: 10px; margin: 8px 0; }
+  .ok { background: #10301c; border: 1px solid var(--go); border-radius: 10px; padding: 10px; margin: 8px 0; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #000; border-top: 1px solid var(--line);
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
+  .bar .row { max-width: 640px; margin: 0 auto; }
+  .bar button { min-height: 52px; font-size: 17px; margin: 0; }
+  .small { min-height: 44px; font-size: 16px; font-weight: 500; }
+  .hidden { display: none; }
+  label { display: block; margin: 8px 0 4px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+"use strict";
+/* Run Page v1 (WS-J3). All data stays on this phone until the driver
+   saves the day file. No AI, no server, no outside libraries. */
+
+const FORMAT = "run-file-1";
+const TASK_TYPES = ["CHECK", "JOB", "CASH"];
+const KEY_CURRENT = "runpage.current";          // run_date of the open day
+const keyDay  = d => "runpage.day."  + d;       // the day's record
+const keyTaps = d => "runpage.taps." + d;       // append-only tap log
+
+let day = null;      // the day's record
+let view = { screen: "start", stop: 0, msg: null, closeErrors: null };
+
+/* ---------- time and storage ---------- */
+function now() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  return { hms: p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()), iso: d.toISOString() };
+}
+function saveDay() {
+  localStorage.setItem(keyDay(day.run_date), JSON.stringify(day));
+  localStorage.setItem(KEY_CURRENT, day.run_date);
+}
+function logTap(stopId, action, value) {
+  const t = now();
+  const entry = { at: t.iso, time: t.hms, stop: stopId, action: action, value: value === undefined ? null : value };
+  day.taps.push(entry);
+  // separate append-only copy, so a bad save of the record cannot lose taps
+  const k = keyTaps(day.run_date);
+  let log = [];
+  try { log = JSON.parse(localStorage.getItem(k) || "[]"); } catch (e) { log = []; }
+  log.push(entry);
+  localStorage.setItem(k, JSON.stringify(log));
+  return t;
+}
+function loadCurrent() {
+  const d = localStorage.getItem(KEY_CURRENT);
+  if (!d) return null;
+  try { return JSON.parse(localStorage.getItem(keyDay(d))); } catch (e) { return null; }
+}
+if (navigator.storage && navigator.storage.persist) { navigator.storage.persist(); }
+
+/* ---------- run file check ---------- */
+function checkRunFile(r) {
+  const errs = [];
+  if (!r || typeof r !== "object") return ["The file is not a run file."];
+  if (r.format !== FORMAT) errs.push('"format" must be "' + FORMAT + '".');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(r.run_date || "")) errs.push('"run_date" must look like 2026-12-07.');
+  const o = r.outcomes || {};
+  TASK_TYPES.forEach(t => { if (!Array.isArray(o[t]) || !o[t].length) errs.push('"outcomes" needs a list for ' + t + "."); });
+  if (!Array.isArray(o.not_done) || !o.not_done.length) errs.push('"outcomes" needs a "not_done" list.');
+  if (!Array.isArray(o.af_levels) || !o.af_levels.length) errs.push('"outcomes" needs an "af_levels" list.');
+  if (!Array.isArray(r.stops) || !r.stops.length) { errs.push('"stops" must list at least one stop.'); return errs; }
+  const ids = new Set();
+  r.stops.forEach((s, i) => {
+    const n = "Stop " + (i + 1);
+    if (!s.id) errs.push(n + ": no id.");
+    else if (ids.has(s.id)) errs.push(n + ': id "' + s.id + '" used twice.');
+    ids.add(s.id);
+    if (!s.name) errs.push(n + ": no name.");
+    if (!s.address) errs.push(n + ": no address.");
+    if (s.tasks !== undefined && !Array.isArray(s.tasks)) errs.push(n + ': "tasks" must be a list.');
+    (s.tasks || []).forEach((t, j) => { if (!TASK_TYPES.includes(t.type)) errs.push(n + ", task " + (j + 1) + ": type must be CHECK, JOB or CASH."); });
+    if (s.af_units !== undefined && !(Number.isInteger(s.af_units) && s.af_units >= 0)) errs.push(n + ': "af_units" must be a whole number, 0 or more.');
+  });
+  return errs;
+}
+function startDay(run, driver) {
+  day = JSON.parse(JSON.stringify(run));
+  day.driver = driver;
+  day.started = now().iso;
+  day.closed = null;
+  day.taps = [];
+  day.stops.forEach(s => {
+    s.tasks = (s.tasks || []).map(t => Object.assign({}, t, { result: null }));
+    s.af_units = s.af_units || 0;
+    s.af = Array(s.af_units).fill(null);
+    s.arrived = null; s.done = null; s.status = null; s.not_done_reason = null; s.driver_note = "";
+  });
+  logTap(null, "day_start", driver);
+  saveDay();
+}
+
+/* ---------- helpers ---------- */
+function esc(s) { return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function mapsUrl(addr) { return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr); }
+function canDone(s) { return !!s.arrived && s.tasks.every(t => t.result); }
+function firstOpen() { const i = day.stops.findIndex(s => !s.status); return i < 0 ? day.stops.length - 1 : i; }
+function counts() {
+  let done = 0, nd = 0;
+  day.stops.forEach(s => { if (s.status === "done") done++; else if (s.status === "not done") nd++; });
+  return { done, nd, open: day.stops.length - done - nd };
+}
+function go(screen, extra) { view = Object.assign(view, { screen: screen, msg: null }, extra || {}); render(); window.scrollTo(0, 0); }
+
+/* ---------- screens ---------- */
+function render() {
+  const app = document.getElementById("app");
+  if (!day) { app.innerHTML = startScreen(); bindStart(); return; }
+  if (view.screen === "list") app.innerHTML = listScreen();
+  else if (view.screen === "close") app.innerHTML = closeScreen();
+  else if (view.screen === "saved") app.innerHTML = savedScreen();
+  else app.innerHTML = stopScreen();
+  bind();
+}
+
+function startScreen() {
+  return `
+  <h1>Run Page</h1>
+  <div class="card">
+    <p>Load today's run file, put in your name, then start.</p>
+    <label for="driver">Your name</label>
+    <input type="text" id="driver" autocomplete="name">
+    <label class="btn go" for="file">Load run file</label>
+    <input type="file" id="file" accept=".json,application/json" class="hidden">
+    <div id="startMsg"></div>
+  </div>
+  <p class="dim">Paper run order stays the record during testing. Version 1.</p>`;
+}
+function bindStart() {
+  const file = document.getElementById("file"), msg = document.getElementById("startMsg");
+  file.addEventListener("change", () => {
+    const f = file.files[0]; if (!f) return;
+    const driver = document.getElementById("driver").value.trim();
+    const rd = new FileReader();
+    rd.onload = () => {
+      let run;
+      try { run = JSON.parse(rd.result); } catch (e) { msg.innerHTML = '<div class="err">This file is not readable as a run file. Ask the office for a new one.</div>'; return; }
+      const errs = checkRunFile(run);
+      if (errs.length) { msg.innerHTML = '<div class="err"><b>Run file faults:</b><br>' + errs.map(esc).join("<br>") + "</div>"; return; }
+      if (!driver) { msg.innerHTML = '<div class="err">Put in your name first, then load the file again.</div>'; file.value = ""; return; }
+      const existing = localStorage.getItem(keyDay(run.run_date));
+      if (existing) {
+        try { day = JSON.parse(existing); } catch (e) { day = null; }
+        if (day) { view.stop = firstOpen(); go("stop"); return; }
+      }
+      startDay(run, driver);
+      view.stop = 0; go("stop");
+    };
+    rd.readAsText(f);
+  });
+}
+
+function stopScreen() {
+  const s = day.stops[view.stop], n = day.stops.length, o = day.outcomes;
+  const closed = !!day.closed;
+  let h = `<div class="dim">${esc(day.run_date)} · ${esc(day.driver)} · Stop ${view.stop + 1} of ${n}</div>
+  <div class="card">
+    <h2>${esc(s.name)}</h2>
+    <div>${esc(s.address)}</div>
+    ${s.note ? `<div class="dim" style="margin-top:6px">${esc(s.note)}</div>` : ""}
+    <a class="btn" href="${esc(mapsUrl(s.address))}" target="_blank" rel="noopener">Maps</a>
+  </div>`;
+
+  h += `<div class="card">`;
+  if (s.arrived) h += `<div class="stamp">Arrived ${esc(s.arrived)}</div>`;
+  else h += `<button class="go" data-act="arrive" ${closed ? "disabled" : ""}>Arrived</button>`;
+  h += `</div>`;
+
+  s.tasks.forEach((t, i) => {
+    h += `<div class="card"><div><span class="tag t-${esc(t.type)}">${esc(t.type)}</span>${esc(t.note || "")}</div>
+      <div class="row">${o[t.type].map(r => `<button data-act="task" data-i="${i}" data-v="${esc(r)}" class="${t.result === r ? "sel" : ""}" ${closed ? "disabled" : ""}>${esc(r)}</button>`).join("")}</div></div>`;
+  });
+
+  if (s.af_units > 0) {
+    h += `<div class="card"><div>A/F levels</div>`;
+    s.af.forEach((lv, u) => {
+      h += `<div class="dim" style="margin-top:6px">Unit ${u + 1}</div><div class="row">${o.af_levels.map(l => `<button data-act="af" data-u="${u}" data-v="${esc(l)}" class="${lv === l ? "sel" : ""}" ${closed ? "disabled" : ""}>${esc(l)}</button>`).join("")}</div>`;
+    });
+    h += `</div>`;
+  }
+
+  h += `<div class="card"><label for="note">Note</label><textarea id="note" ${closed ? "disabled" : ""}>${esc(s.driver_note)}</textarea></div>`;
+
+  h += `<div class="card">`;
+  if (s.status === "done") h += `<div class="stamp s-done">Done ${esc(s.done)}</div>`;
+  else if (s.status === "not done") h += `<div class="stamp s-notdone">Not done: ${esc(s.not_done_reason)}</div>`;
+  if (!closed) {
+    if (s.status !== "done") {
+      const missing = [];
+      if (!s.arrived) missing.push("Arrived");
+      s.tasks.forEach(t => { if (!t.result) missing.push(t.type + " result"); });
+      h += `<button class="go" data-act="done" ${canDone(s) ? "" : "disabled"}>Done</button>`;
+      if (missing.length) h += `<div class="dim">Before Done: ${esc(missing.join(", "))}</div>`;
+    }
+    h += `<button class="stop small" data-act="notdone-open">Not done…</button>
+      <div id="ndList" class="hidden">${o.not_done.map(r => `<button class="stop small" data-act="notdone" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div>`;
+    if (s.status) h += `<button class="small" data-act="reopen">Reopen this stop</button>`;
+  }
+  h += `</div>`;
+
+  h += bar();
+  return h;
+}
+
+function listScreen() {
+  const c = counts();
+  let h = `<h1>Today's stops</h1><div class="dim">${esc(day.run_date)} · ${esc(day.driver)} · ${c.done} done, ${c.nd} not done, ${c.open} open</div><div class="card list">`;
+  day.stops.forEach((s, i) => {
+    const st = s.status === "done" ? `<span class="s-done">Done ${esc(s.done)}</span>` : s.status === "not done" ? `<span class="s-notdone">Not done</span>` : s.arrived ? `<span class="s-open">Arrived ${esc(s.arrived)}</span>` : `<span class="s-open">Open</span>`;
+    h += `<button data-act="open" data-i="${i}">${i + 1}. ${esc(s.name)}<br><span style="font-size:15px">${st}</span></button>`;
+  });
+  h += `</div>`;
+  if (!day.closed) h += `<button class="warn" data-act="close-open">Close the day</button>`;
+  else h += `<button class="go" data-act="save">Save day file</button>`;
+  h += bar();
+  return h;
+}
+
+function closeScreen() {
+  const open = day.stops.map((s, i) => ({ s, i })).filter(x => !x.s.status);
+  let h = `<h1>Close the day</h1>`;
+  if (open.length) {
+    h += `<div class="card">Every stop not done needs a reason before the day closes.</div>`;
+    open.forEach(x => {
+      h += `<div class="card"><h2>${x.i + 1}. ${esc(x.s.name)}</h2><div class="row">${day.outcomes.not_done.map(r => `<button class="small" data-act="close-reason" data-i="${x.i}" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div></div>`;
+    });
+  } else {
+    const c = counts();
+    h += `<div class="card">${c.done} done, ${c.nd} not done. Close the day? After closing, stops cannot be changed.</div>
+      <button class="warn" data-act="close-confirm">Close the day</button>`;
+  }
+  h += `<button class="small" data-act="list">Back to stops</button>`;
+  return h;
+}
+
+function savedScreen() {
+  return `<h1>Day closed</h1>
+  <div class="card">${view.msg ? view.msg : ""}
+    <p>Upload the day file to the Drive folder the office set. If sharing did not open, the file is in Downloads: upload it with the Drive app.</p></div>
+  <button class="go" data-act="save">Save day file again</button>
+  <button class="small" data-act="list">Back to stops</button>
+  <button class="small" data-act="newday">Start a new day</button>`;
+}
+
+function bar() {
+  return `<div class="bar"><div class="row">
+    <button data-act="prev" ${view.stop === 0 || view.screen !== "stop" ? "disabled" : ""}>◀ Prev</button>
+    <button data-act="list">Stops</button>
+    <button data-act="next" ${view.stop >= day.stops.length - 1 || view.screen !== "stop" ? "disabled" : ""}>Next ▶</button>
+  </div></div>`;
+}
+
+/* ---------- actions ---------- */
+function bind() {
+  const note = document.getElementById("note");
+  if (note) {
+    note.addEventListener("change", () => {
+      const s = day.stops[view.stop];
+      s.driver_note = note.value; logTap(s.id, "note", note.value); saveDay();
+    });
+  }
+  document.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", e => act(b.dataset, e)));
+}
+
+function act(d) {
+  const s = day && day.stops[view.stop];
+  switch (d.act) {
+    case "arrive": { const t = logTap(s.id, "arrived"); s.arrived = t.hms; saveDay(); render(); break; }
+    case "task": { const t = s.tasks[+d.i]; t.result = d.v; logTap(s.id, "result:" + t.type, d.v); saveDay(); render(); break; }
+    case "af": { s.af[+d.u] = d.v; logTap(s.id, "af:" + (+d.u + 1), d.v); saveDay(); render(); break; }
+    case "done": {
+      if (!canDone(s)) return;
+      const t = logTap(s.id, "done"); s.done = t.hms; s.status = "done"; s.not_done_reason = null; saveDay();
+      if (view.stop < day.stops.length - 1) { view.stop = firstOpen(); }
+      go(day.stops.every(x => x.status) ? "list" : "stop"); break;
+    }
+    case "notdone-open": document.getElementById("ndList").classList.toggle("hidden"); break;
+    case "notdone": {
+      logTap(s.id, "not_done", d.v); s.status = "not done"; s.not_done_reason = d.v; s.done = null; saveDay();
+      if (view.stop < day.stops.length - 1) { view.stop = firstOpen(); }
+      go(day.stops.every(x => x.status) ? "list" : "stop"); break;
+    }
+    case "reopen": { logTap(s.id, "reopen", s.status); s.status = null; s.done = null; s.not_done_reason = null; saveDay(); render(); break; }
+    case "prev": if (view.stop > 0) { view.stop--; go("stop"); } break;
+    case "next": if (view.stop < day.stops.length - 1) { view.stop++; go("stop"); } break;
+    case "list": go("list"); break;
+    case "open": view.stop = +d.i; go("stop"); break;
+    case "close-open": go("close"); break;
+    case "close-reason": {
+      const x = day.stops[+d.i];
+      logTap(x.id, "not_done", d.v); x.status = "not done"; x.not_done_reason = d.v; saveDay(); go("close"); break;
+    }
+    case "close-confirm": {
+      if (day.stops.some(x => !x.status)) { go("close"); return; }
+      logTap(null, "day_close"); day.closed = now().iso; saveDay(); saveFile(); break;
+    }
+    case "save": saveFile(); break;
+    case "newday": {
+      if (!day.closed) return;
+      localStorage.removeItem(KEY_CURRENT); day = null; view = { screen: "start", stop: 0, msg: null }; render(); break;
+    }
+  }
+}
+
+async function saveFile() {
+  const name = "Run_" + day.run_date + "_" + day.driver.replace(/[^A-Za-z0-9]+/g, "_") + ".json";
+  const out = JSON.parse(JSON.stringify(day));
+  out.format = "day-file-1";
+  out.saved = now().iso;
+  const blob = new Blob([JSON.stringify(out, null, 2)], { type: "application/json" });
+  let shared = false;
+  try {
+    const file = new File([blob], name, { type: "application/json" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      shared = true;
+    }
+  } catch (e) { shared = false; }
+  if (!shared) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  view.screen = "saved";
+  view.msg = '<div class="ok">Day file: ' + esc(name) + (shared ? " (shared)" : " (saved to Downloads)") + "</div>";
+  render();
+}
+
+/* ---------- start ---------- */
+day = loadCurrent();
+if (day) { view.stop = firstOpen(); view.screen = day.closed ? "saved" : "stop"; }
+render();
+if ("serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js").catch(() => {}); }
+</script>
+</body>
+</html>
