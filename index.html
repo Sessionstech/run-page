@@ -28,15 +28,17 @@
   .stop { background: var(--stop); }
   .warn { background: var(--warn); }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
-  .row > button { flex: 1 1 30%; min-height: 56px; font-size: 17px; margin: 4px 0; }
+  .row > button { flex: 1 1 22%; min-height: 56px; font-size: 17px; margin: 4px 0; }
   .sel { background: var(--sel) !important; }
+  .on { background: var(--go) !important; }
   .stamp { font-size: 26px; font-weight: 700; text-align: center; padding: 10px 0; }
   .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 14px; font-weight: 700; margin-right: 6px; }
-  .t-CHECK { background: #3c4fa8; } .t-JOB { background: #7a3ca8; } .t-CASH { background: #2f7a3c; }
+  .t-CHECK { background: #3c4fa8; } .t-JOB { background: #7a3ca8; } .t-CASH { background: #2f7a3c; } .t-INVOICE { background: #8a6a1f; }
   .s-done { color: #6fdc9a; } .s-notdone { color: #ff8a80; } .s-open { color: var(--dim); }
-  textarea, input[type=text] { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
+  textarea, input[type=text], select { width: 100%; font: inherit; padding: 10px; border-radius: 8px;
     border: 1px solid var(--line); background: #0c0c0c; color: var(--text); }
   textarea { min-height: 70px; }
+  .need { border-color: var(--warn); }
   .list button { text-align: left; min-height: 52px; font-size: 17px; font-weight: 500; }
   .err { background: #3a1210; border: 1px solid var(--stop); border-radius: 10px; padding: 10px; margin: 8px 0; }
   .ok { background: #10301c; border: 1px solid var(--go); border-radius: 10px; padding: 10px; margin: 8px 0; }
@@ -47,6 +49,7 @@
   .small { min-height: 44px; font-size: 16px; font-weight: 500; }
   .hidden { display: none; }
   label { display: block; margin: 8px 0 4px; }
+  .unit { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
 </style>
 </head>
 <body>
@@ -54,17 +57,18 @@
 
 <script>
 "use strict";
-/* Run Page v1 (WS-J3). All data stays on this phone until the driver
-   saves the day file. No AI, no server, no outside libraries. */
+/* Run Page v1 with Variation 1 (WS-J3). All data stays on this phone
+   until the driver saves the day file. No AI, no server, no outside
+   libraries. */
 
 const FORMAT = "run-file-1";
-const TASK_TYPES = ["CHECK", "JOB", "CASH"];
+const TASK_TYPES = ["CHECK", "JOB", "CASH", "INVOICE"];
 const KEY_CURRENT = "runpage.current";          // run_date of the open day
 const keyDay  = d => "runpage.day."  + d;       // the day's record
 const keyTaps = d => "runpage.taps." + d;       // append-only tap log
 
-let day = null;      // the day's record
-let view = { screen: "start", stop: 0, msg: null, closeErrors: null };
+let day = null;
+let view = { screen: "start", stop: 0, msg: null };
 
 /* ---------- time and storage ---------- */
 function now() {
@@ -79,7 +83,6 @@ function logTap(stopId, action, value) {
   const t = now();
   const entry = { at: t.iso, time: t.hms, stop: stopId, action: action, value: value === undefined ? null : value };
   day.taps.push(entry);
-  // separate append-only copy, so a bad save of the record cannot lose taps
   const k = keyTaps(day.run_date);
   let log = [];
   try { log = JSON.parse(localStorage.getItem(k) || "[]"); } catch (e) { log = []; }
@@ -104,6 +107,15 @@ function checkRunFile(r) {
   TASK_TYPES.forEach(t => { if (!Array.isArray(o[t]) || !o[t].length) errs.push('"outcomes" needs a list for ' + t + "."); });
   if (!Array.isArray(o.not_done) || !o.not_done.length) errs.push('"outcomes" needs a "not_done" list.');
   if (!Array.isArray(o.af_levels) || !o.af_levels.length) errs.push('"outcomes" needs an "af_levels" list.');
+  if (o.needs_note !== undefined) {
+    if (typeof o.needs_note !== "object" || Array.isArray(o.needs_note)) errs.push('"needs_note" must map a list name to its results.');
+    else Object.keys(o.needs_note).forEach(k => {
+      const list = k === "not_done" ? o.not_done : o[k];
+      if (!Array.isArray(list)) errs.push('"needs_note": "' + k + '" is not a list in "outcomes".');
+      else if (!Array.isArray(o.needs_note[k])) errs.push('"needs_note": "' + k + '" must be a list.');
+      else o.needs_note[k].forEach(v => { if (!list.includes(v)) errs.push('"needs_note": "' + v + '" is not in the ' + k + " list."); });
+    });
+  }
   if (!Array.isArray(r.stops) || !r.stops.length) { errs.push('"stops" must list at least one stop.'); return errs; }
   const ids = new Set();
   r.stops.forEach((s, i) => {
@@ -114,10 +126,19 @@ function checkRunFile(r) {
     if (!s.name) errs.push(n + ": no name.");
     if (!s.address) errs.push(n + ": no address.");
     if (s.tasks !== undefined && !Array.isArray(s.tasks)) errs.push(n + ': "tasks" must be a list.');
-    (s.tasks || []).forEach((t, j) => { if (!TASK_TYPES.includes(t.type)) errs.push(n + ", task " + (j + 1) + ": type must be CHECK, JOB or CASH."); });
+    (s.tasks || []).forEach((t, j) => { if (!TASK_TYPES.includes(t.type)) errs.push(n + ", task " + (j + 1) + ": type must be CHECK, JOB, CASH or INVOICE."); });
     if (s.af_units !== undefined && !(Number.isInteger(s.af_units) && s.af_units >= 0)) errs.push(n + ': "af_units" must be a whole number, 0 or more.');
   });
   return errs;
+}
+function freshStop(s) {
+  s.tasks = (s.tasks || []).map(t => Object.assign({}, t, { result: null, result_note: "" }));
+  s.af_units = s.af_units || 0;
+  s.af = Array.from({ length: s.af_units }, () => ({ level: null, battery: false, fluid: false }));
+  s.arrived = null; s.done = null; s.status = null;
+  s.not_done_reason = null; s.not_done_note = ""; s.driver_note = "";
+  s.attempts = [];
+  return s;
 }
 function startDay(run, driver) {
   day = JSON.parse(JSON.stringify(run));
@@ -125,12 +146,7 @@ function startDay(run, driver) {
   day.started = now().iso;
   day.closed = null;
   day.taps = [];
-  day.stops.forEach(s => {
-    s.tasks = (s.tasks || []).map(t => Object.assign({}, t, { result: null }));
-    s.af_units = s.af_units || 0;
-    s.af = Array(s.af_units).fill(null);
-    s.arrived = null; s.done = null; s.status = null; s.not_done_reason = null; s.driver_note = "";
-  });
+  day.stops.forEach(freshStop);
   logTap(null, "day_start", driver);
   saveDay();
 }
@@ -138,7 +154,9 @@ function startDay(run, driver) {
 /* ---------- helpers ---------- */
 function esc(s) { return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function mapsUrl(addr) { return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr); }
-function canDone(s) { return !!s.arrived && s.tasks.every(t => t.result); }
+function needsNote(list, value) { const nn = (day.outcomes.needs_note || {})[list]; return !!(nn && nn.includes(value)); }
+function taskOk(t) { return !!t.result && (!needsNote(t.type, t.result) || t.result_note.trim() !== ""); }
+function canDone(s) { return !!s.arrived && s.tasks.every(taskOk); }
 function firstOpen() { const i = day.stops.findIndex(s => !s.status); return i < 0 ? day.stops.length - 1 : i; }
 function counts() {
   let done = 0, nd = 0;
@@ -154,6 +172,7 @@ function render() {
   if (view.screen === "list") app.innerHTML = listScreen();
   else if (view.screen === "close") app.innerHTML = closeScreen();
   else if (view.screen === "saved") app.innerHTML = savedScreen();
+  else if (view.screen === "extra") app.innerHTML = extraScreen();
   else app.innerHTML = stopScreen();
   bind();
 }
@@ -169,7 +188,7 @@ function startScreen() {
     <input type="file" id="file" accept=".json,application/json" class="hidden">
     <div id="startMsg"></div>
   </div>
-  <p class="dim">Paper run order stays the record during testing. Version 1.</p>`;
+  <p class="dim">Paper run order stays the record during testing. Version 1, variation 1.</p>`;
 }
 function bindStart() {
   const file = document.getElementById("file"), msg = document.getElementById("startMsg");
@@ -181,13 +200,13 @@ function bindStart() {
       let run;
       try { run = JSON.parse(rd.result); } catch (e) { msg.innerHTML = '<div class="err">This file is not readable as a run file. Ask the office for a new one.</div>'; return; }
       const errs = checkRunFile(run);
-      if (errs.length) { msg.innerHTML = '<div class="err"><b>Run file faults:</b><br>' + errs.map(esc).join("<br>") + "</div>"; return; }
-      if (!driver) { msg.innerHTML = '<div class="err">Put in your name first, then load the file again.</div>'; file.value = ""; return; }
+      if (errs.length) { msg.innerHTML = '<div class="err"><b>Run file faults:</b><br>' + errs.map(esc).join("<br>") + "</div>"; file.value = ""; return; }
       const existing = localStorage.getItem(keyDay(run.run_date));
       if (existing) {
         try { day = JSON.parse(existing); } catch (e) { day = null; }
-        if (day) { view.stop = firstOpen(); go("stop"); return; }
+        if (day) { view.stop = firstOpen(); go(day.closed ? "saved" : "stop"); return; }
       }
+      if (!driver) { msg.innerHTML = '<div class="err">Put in your name first, then load the file again.</div>'; file.value = ""; return; }
       startDay(run, driver);
       view.stop = 0; go("stop");
     };
@@ -197,49 +216,70 @@ function bindStart() {
 
 function stopScreen() {
   const s = day.stops[view.stop], n = day.stops.length, o = day.outcomes;
-  const closed = !!day.closed;
-  let h = `<div class="dim">${esc(day.run_date)} · ${esc(day.driver)} · Stop ${view.stop + 1} of ${n}</div>
+  const closed = !!day.closed, dis = closed ? "disabled" : "";
+  let h = `<div class="dim">${esc(day.run_date)} · ${esc(day.driver)} · Stop ${view.stop + 1} of ${n}${s.extra ? " · extra stop" : ""}</div>
   <div class="card">
     <h2>${esc(s.name)}</h2>
     <div>${esc(s.address)}</div>
     ${s.note ? `<div class="dim" style="margin-top:6px">${esc(s.note)}</div>` : ""}
-    <a class="btn" href="${esc(mapsUrl(s.address))}" target="_blank" rel="noopener">Maps</a>
+    ${s.address ? `<a class="btn" href="${esc(mapsUrl(s.address))}" target="_blank" rel="noopener">Maps</a>` : ""}
   </div>`;
+
+  if (s.attempts.length) {
+    h += `<div class="card dim">Earlier today: ${s.attempts.map(a => esc((a.arrived || "no arrival") + " " + (a.outcome === "not done" ? "not done, " + (a.reason || "") : a.outcome))).join("; ")}</div>`;
+  }
 
   h += `<div class="card">`;
   if (s.arrived) h += `<div class="stamp">Arrived ${esc(s.arrived)}</div>`;
-  else h += `<button class="go" data-act="arrive" ${closed ? "disabled" : ""}>Arrived</button>`;
+  else h += `<button class="go" data-act="arrive" ${dis}>Arrived</button>`;
   h += `</div>`;
 
   s.tasks.forEach((t, i) => {
     h += `<div class="card"><div><span class="tag t-${esc(t.type)}">${esc(t.type)}</span>${esc(t.note || "")}</div>
-      <div class="row">${o[t.type].map(r => `<button data-act="task" data-i="${i}" data-v="${esc(r)}" class="${t.result === r ? "sel" : ""}" ${closed ? "disabled" : ""}>${esc(r)}</button>`).join("")}</div></div>`;
+      <div class="row">${o[t.type].map(r => `<button data-act="task" data-i="${i}" data-v="${esc(r)}" class="${t.result === r ? "sel" : ""}" ${dis}>${esc(r)}</button>`).join("")}</div>`;
+    if (t.result && needsNote(t.type, t.result)) {
+      h += `<label for="tn${i}">Note for "${esc(t.result)}" (needed)</label><textarea id="tn${i}" class="tasknote ${t.result_note.trim() ? "" : "need"}" data-i="${i}" ${dis}>${esc(t.result_note)}</textarea>`;
+    }
+    h += `</div>`;
   });
 
   if (s.af_units > 0) {
-    h += `<div class="card"><div>A/F levels</div>`;
-    s.af.forEach((lv, u) => {
-      h += `<div class="dim" style="margin-top:6px">Unit ${u + 1}</div><div class="row">${o.af_levels.map(l => `<button data-act="af" data-u="${u}" data-v="${esc(l)}" class="${lv === l ? "sel" : ""}" ${closed ? "disabled" : ""}>${esc(l)}</button>`).join("")}</div>`;
+    h += `<div class="card"><div>A/F units</div>`;
+    s.af.forEach((u, k) => {
+      h += `<div class="unit"><div class="dim">Unit ${k + 1}</div>
+        <div class="row">${o.af_levels.map(l => `<button data-act="af" data-u="${k}" data-v="${esc(l)}" class="${u.level === l ? "sel" : ""}" ${dis}>${esc(l)}</button>`).join("")}</div>
+        <div class="row">
+          <button data-act="battery" data-u="${k}" class="${u.battery ? "on" : ""}" ${dis}>${u.battery ? "✓ " : ""}Battery changed</button>
+          <button data-act="fluid" data-u="${k}" class="${u.fluid ? "on" : ""}" ${dis}>${u.fluid ? "✓ " : ""}Fluid and wick changed</button>
+        </div></div>`;
     });
     h += `</div>`;
   }
 
-  h += `<div class="card"><label for="note">Note</label><textarea id="note" ${closed ? "disabled" : ""}>${esc(s.driver_note)}</textarea></div>`;
+  h += `<div class="card"><label for="note">Note</label><textarea id="note" ${dis}>${esc(s.driver_note)}</textarea></div>`;
 
   h += `<div class="card">`;
   if (s.status === "done") h += `<div class="stamp s-done">Done ${esc(s.done)}</div>`;
-  else if (s.status === "not done") h += `<div class="stamp s-notdone">Not done: ${esc(s.not_done_reason)}</div>`;
+  else if (s.status === "not done") h += `<div class="stamp s-notdone">Not done: ${esc(s.not_done_reason)}</div>${s.not_done_note ? `<div class="dim">${esc(s.not_done_note)}</div>` : ""}`;
   if (!closed) {
     if (s.status !== "done") {
       const missing = [];
       if (!s.arrived) missing.push("Arrived");
-      s.tasks.forEach(t => { if (!t.result) missing.push(t.type + " result"); });
+      s.tasks.forEach(t => { if (!t.result) missing.push(t.type + " result"); else if (!taskOk(t)) missing.push(t.type + " note"); });
       h += `<button class="go" data-act="done" ${canDone(s) ? "" : "disabled"}>Done</button>`;
       if (missing.length) h += `<div class="dim">Before Done: ${esc(missing.join(", "))}</div>`;
     }
-    h += `<button class="stop small" data-act="notdone-open">Not done…</button>
-      <div id="ndList" class="hidden">${o.not_done.map(r => `<button class="stop small" data-act="notdone" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div>`;
-    if (s.status) h += `<button class="small" data-act="reopen">Reopen this stop</button>`;
+    if (s.status !== "not done") {
+      h += `<button class="stop small" data-act="notdone-open">Not done…</button>
+        <div id="ndList" class="hidden">
+          <label for="ndNote">Note (needed for: ${esc(((o.needs_note || {}).not_done || []).join(", ") || "none")})</label>
+          <textarea id="ndNote"></textarea>
+          <div id="ndMsg"></div>
+          ${o.not_done.map(r => `<button class="stop small" data-act="notdone" data-v="${esc(r)}">${esc(r)}</button>`).join("")}
+        </div>`;
+    }
+    if (s.status === "not done") h += `<button class="small" data-act="retry">Come back: start a new attempt</button>`;
+    if (s.status) h += `<button class="small" data-act="reopen">Undo: reopen this stop</button>`;
   }
   h += `</div>`;
 
@@ -252,24 +292,42 @@ function listScreen() {
   let h = `<h1>Today's stops</h1><div class="dim">${esc(day.run_date)} · ${esc(day.driver)} · ${c.done} done, ${c.nd} not done, ${c.open} open</div><div class="card list">`;
   day.stops.forEach((s, i) => {
     const st = s.status === "done" ? `<span class="s-done">Done ${esc(s.done)}</span>` : s.status === "not done" ? `<span class="s-notdone">Not done</span>` : s.arrived ? `<span class="s-open">Arrived ${esc(s.arrived)}</span>` : `<span class="s-open">Open</span>`;
-    h += `<button data-act="open" data-i="${i}">${i + 1}. ${esc(s.name)}<br><span style="font-size:15px">${st}</span></button>`;
+    h += `<button data-act="open" data-i="${i}">${i + 1}. ${esc(s.name)}${s.extra ? " (extra)" : ""}<br><span style="font-size:15px">${st}${s.attempts.length ? " · " + s.attempts.length + " earlier" : ""}</span></button>`;
   });
   h += `</div>`;
-  if (!day.closed) h += `<button class="warn" data-act="close-open">Close the day</button>`;
-  else h += `<button class="go" data-act="save">Save day file</button>`;
+  if (!day.closed) {
+    h += `<button class="small" data-act="extra-open">Add extra stop</button>`;
+    h += `<button class="warn" data-act="close-open">Close the day</button>`;
+  } else h += `<button class="go" data-act="save">Save day file</button>`;
   h += `<button class="small" data-act="switch">Load another run file</button>
     <div class="dim">This day stays saved on the phone; loading its run file again brings it back.</div>`;
   h += bar();
   return h;
 }
 
+function extraScreen() {
+  return `<h1>Add extra stop</h1>
+  <div class="card">
+    <label for="xName">Name (needed)</label><input type="text" id="xName">
+    <label for="xAddr">Address</label><input type="text" id="xAddr">
+    <label for="xAf">A/F units</label>
+    <select id="xAf">${[0, 1, 2, 3, 4, 5, 6].map(n => `<option value="${n}">${n}</option>`).join("")}</select>
+    <div id="xMsg"></div>
+    <button class="go" data-act="extra-add">Add stop</button>
+  </div>
+  <button class="small" data-act="list">Back to stops</button>`;
+}
+
 function closeScreen() {
   const open = day.stops.map((s, i) => ({ s, i })).filter(x => !x.s.status);
+  const nn = (day.outcomes.needs_note || {}).not_done || [];
   let h = `<h1>Close the day</h1>`;
   if (open.length) {
-    h += `<div class="card">Every stop not done needs a reason before the day closes.</div>`;
+    h += `<div class="card">Every stop not done needs a reason before the day closes.${nn.length ? " A note is needed for: " + esc(nn.join(", ")) + "." : ""}</div>`;
     open.forEach(x => {
-      h += `<div class="card"><h2>${x.i + 1}. ${esc(x.s.name)}</h2><div class="row">${day.outcomes.not_done.map(r => `<button class="small" data-act="close-reason" data-i="${x.i}" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div></div>`;
+      h += `<div class="card"><h2>${x.i + 1}. ${esc(x.s.name)}</h2>
+        <textarea id="cn${x.i}" placeholder="Note"></textarea><div id="cm${x.i}"></div>
+        <div class="row">${day.outcomes.not_done.map(r => `<button class="small" data-act="close-reason" data-i="${x.i}" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div></div>`;
     });
   } else {
     const c = counts();
@@ -283,7 +341,7 @@ function closeScreen() {
 function savedScreen() {
   return `<h1>Day closed</h1>
   <div class="card">${view.msg ? view.msg : ""}
-    <p>Upload the day file to the Drive folder the office set. If sharing did not open, the file is in Downloads: upload it with the Drive app.</p></div>
+    <p>Upload the day file to <b>Run Files</b> in Drive. If sharing did not open, the file is in Downloads: upload it with the Drive app.</p></div>
   <button class="go" data-act="save">Save day file again</button>
   <button class="small" data-act="list">Back to stops</button>
   <button class="small" data-act="newday">Start a new day</button>`;
@@ -300,42 +358,82 @@ function bar() {
 /* ---------- actions ---------- */
 function bind() {
   const note = document.getElementById("note");
-  if (note) {
-    note.addEventListener("change", () => {
-      const s = day.stops[view.stop];
-      s.driver_note = note.value; logTap(s.id, "note", note.value); saveDay();
-    });
-  }
-  document.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", e => act(b.dataset, e)));
+  if (note) note.addEventListener("change", () => {
+    const s = day.stops[view.stop];
+    s.driver_note = note.value; logTap(s.id, "note", note.value); saveDay();
+  });
+  document.querySelectorAll(".tasknote").forEach(el => el.addEventListener("input", () => {
+    const s = day.stops[view.stop], t = s.tasks[+el.dataset.i];
+    t.result_note = el.value; saveDay();
+    el.classList.toggle("need", !el.value.trim());
+    const b = document.querySelector('[data-act=done]'); if (b) b.disabled = !canDone(s);
+  }));
+  document.querySelectorAll(".tasknote").forEach(el => el.addEventListener("change", () => {
+    const s = day.stops[view.stop], t = s.tasks[+el.dataset.i];
+    logTap(s.id, "result_note:" + t.type, el.value); saveDay(); render();
+  }));
+  document.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => act(b.dataset)));
+}
+
+function afterStatus() {
+  saveDay();
+  view.stop = firstOpen();
+  go(day.stops.every(x => x.status) ? "list" : "stop");
 }
 
 function act(d) {
   const s = day && day.stops[view.stop];
   switch (d.act) {
     case "arrive": { const t = logTap(s.id, "arrived"); s.arrived = t.hms; saveDay(); render(); break; }
-    case "task": { const t = s.tasks[+d.i]; t.result = d.v; logTap(s.id, "result:" + t.type, d.v); saveDay(); render(); break; }
-    case "af": { s.af[+d.u] = d.v; logTap(s.id, "af:" + (+d.u + 1), d.v); saveDay(); render(); break; }
+    case "task": {
+      const t = s.tasks[+d.i];
+      if (t.result !== d.v) t.result_note = t.result_note || "";
+      t.result = d.v; logTap(s.id, "result:" + t.type, d.v); saveDay(); render(); break;
+    }
+    case "af": { s.af[+d.u].level = d.v; logTap(s.id, "af_level:" + (+d.u + 1), d.v); saveDay(); render(); break; }
+    case "battery": { const u = s.af[+d.u]; u.battery = !u.battery; logTap(s.id, "af_battery:" + (+d.u + 1), u.battery); saveDay(); render(); break; }
+    case "fluid": { const u = s.af[+d.u]; u.fluid = !u.fluid; logTap(s.id, "af_fluid:" + (+d.u + 1), u.fluid); saveDay(); render(); break; }
     case "done": {
       if (!canDone(s)) return;
-      const t = logTap(s.id, "done"); s.done = t.hms; s.status = "done"; s.not_done_reason = null; saveDay();
-      if (view.stop < day.stops.length - 1) { view.stop = firstOpen(); }
-      go(day.stops.every(x => x.status) ? "list" : "stop"); break;
+      const t = logTap(s.id, "done"); s.done = t.hms; s.status = "done"; s.not_done_reason = null; s.not_done_note = "";
+      afterStatus(); break;
     }
     case "notdone-open": document.getElementById("ndList").classList.toggle("hidden"); break;
     case "notdone": {
-      logTap(s.id, "not_done", d.v); s.status = "not done"; s.not_done_reason = d.v; s.done = null; saveDay();
-      if (view.stop < day.stops.length - 1) { view.stop = firstOpen(); }
-      go(day.stops.every(x => x.status) ? "list" : "stop"); break;
+      const nd = document.getElementById("ndNote").value.trim();
+      if (needsNote("not_done", d.v) && !nd) { document.getElementById("ndMsg").innerHTML = '<div class="err">Write a note for "' + esc(d.v) + '" first.</div>'; return; }
+      logTap(s.id, "not_done", d.v + (nd ? " | " + nd : ""));
+      s.status = "not done"; s.not_done_reason = d.v; s.not_done_note = nd; s.done = null;
+      afterStatus(); break;
     }
-    case "reopen": { logTap(s.id, "reopen", s.status); s.status = null; s.done = null; s.not_done_reason = null; saveDay(); render(); break; }
+    case "retry": {
+      s.attempts.push({ arrived: s.arrived, outcome: s.status, reason: s.not_done_reason, note: s.not_done_note, closed_at: now().hms });
+      logTap(s.id, "new_attempt", s.attempts.length + 1);
+      s.arrived = null; s.done = null; s.status = null; s.not_done_reason = null; s.not_done_note = "";
+      saveDay(); render(); break;
+    }
+    case "reopen": { logTap(s.id, "reopen", s.status); s.status = null; s.done = null; s.not_done_reason = null; s.not_done_note = ""; saveDay(); render(); break; }
     case "prev": if (view.stop > 0) { view.stop--; go("stop"); } break;
     case "next": if (view.stop < day.stops.length - 1) { view.stop++; go("stop"); } break;
     case "list": go("list"); break;
     case "open": view.stop = +d.i; go("stop"); break;
+    case "extra-open": go("extra"); break;
+    case "extra-add": {
+      const name = document.getElementById("xName").value.trim();
+      if (!name) { document.getElementById("xMsg").innerHTML = '<div class="err">Put in a name.</div>'; return; }
+      const nx = day.stops.filter(x => x.extra).length + 1;
+      const st = freshStop({ id: "X" + String(nx).padStart(2, "0"), name: name, address: document.getElementById("xAddr").value.trim(),
+        tasks: [], af_units: +document.getElementById("xAf").value, note: "Extra stop, added on the day", extra: true });
+      day.stops.push(st);
+      logTap(st.id, "extra_stop", name);
+      saveDay(); view.stop = day.stops.length - 1; go("stop"); break;
+    }
     case "close-open": go("close"); break;
     case "close-reason": {
-      const x = day.stops[+d.i];
-      logTap(x.id, "not_done", d.v); x.status = "not done"; x.not_done_reason = d.v; saveDay(); go("close"); break;
+      const x = day.stops[+d.i], nd = document.getElementById("cn" + d.i).value.trim();
+      if (needsNote("not_done", d.v) && !nd) { document.getElementById("cm" + d.i).innerHTML = '<div class="err">Write a note for "' + esc(d.v) + '" first.</div>'; return; }
+      logTap(x.id, "not_done", d.v + (nd ? " | " + nd : "")); x.status = "not done"; x.not_done_reason = d.v; x.not_done_note = nd;
+      saveDay(); go("close"); break;
     }
     case "close-confirm": {
       if (day.stops.some(x => !x.status)) { go("close"); return; }

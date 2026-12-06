@@ -2,11 +2,17 @@
   "format": "run-file-1",
   "run_date": "2026-12-06",
   "outcomes": {
-    "CHECK": ["OK", "Fault reported", "Could not check"],
-    "JOB": ["Done", "Part done", "Not possible"],
+    "CHECK": ["Checked", "Could not check"],
+    "JOB": ["Done", "Not done"],
     "CASH": ["Collected", "Not collected"],
-    "not_done": ["Closed", "No access", "Customer cancelled", "Out of time", "Other"],
-    "af_levels": ["Full", "3/4", "1/2", "1/4", "Empty"]
+    "INVOICE": ["Handed out", "Not handed out"],
+    "not_done": ["Closed / no answer", "No access", "Out of time", "Traffic", "Driver ill", "Moved to another day", "Other"],
+    "af_levels": ["Empty", "Quarter", "Half", "Full"],
+    "needs_note": {
+      "CHECK": ["Checked", "Could not check"],
+      "JOB": ["Not done"],
+      "not_done": ["Other"]
+    }
   },
   "stops": [
     {
@@ -21,7 +27,7 @@
       "id": "S02",
       "name": "Test Stop Two Bar",
       "address": "Royal Mile, Edinburgh",
-      "tasks": [{ "type": "CHECK", "note": "Check unit 1 is working" }],
+      "tasks": [{ "type": "CHECK", "note": "Count soap cartridges" }],
       "af_units": 1,
       "note": ""
     },
@@ -37,7 +43,7 @@
       "id": "S04",
       "name": "Test Stop Four Office",
       "address": "George Street, Edinburgh",
-      "tasks": [],
+      "tasks": [{ "type": "INVOICE", "note": "Hand over November invoice" }],
       "af_units": 0,
       "note": "No A/F at this stop"
     },
