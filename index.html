@@ -90,10 +90,39 @@ function logTap(stopId, action, value) {
   localStorage.setItem(k, JSON.stringify(log));
   return t;
 }
+// Bring a day saved by an earlier version up to the current fields.
+function normaliseDay(d) {
+  if (!d || !Array.isArray(d.stops)) return null;
+  d.taps = Array.isArray(d.taps) ? d.taps : [];
+  d.outcomes = d.outcomes || {};
+  TASK_TYPES.forEach(t => { if (!Array.isArray(d.outcomes[t])) d.outcomes[t] = []; });
+  if (!Array.isArray(d.outcomes.not_done)) d.outcomes.not_done = [];
+  if (!Array.isArray(d.outcomes.af_levels)) d.outcomes.af_levels = [];
+  d.stops.forEach(s => {
+    s.tasks = (s.tasks || []).map(t => Object.assign({ result: null, result_note: "" }, t, { result_note: t.result_note || "" }));
+    s.af_units = s.af_units || 0;
+    const af = Array.isArray(s.af) ? s.af : [];
+    s.af = Array.from({ length: s.af_units }, (_, k) => {
+      const u = af[k];
+      if (u && typeof u === "object") return { level: u.level || null, battery: !!u.battery, fluid: !!u.fluid };
+      return { level: typeof u === "string" ? u : null, battery: false, fluid: false };
+    });
+    s.attempts = Array.isArray(s.attempts) ? s.attempts : [];
+    s.not_done_note = s.not_done_note || "";
+    s.driver_note = s.driver_note || "";
+    if (s.arrived === undefined) s.arrived = null;
+    if (s.done === undefined) s.done = null;
+    if (s.status === undefined) s.status = null;
+    if (s.not_done_reason === undefined) s.not_done_reason = null;
+  });
+  return d;
+}
+function readDay(date) {
+  try { return normaliseDay(JSON.parse(localStorage.getItem(keyDay(date)))); } catch (e) { return null; }
+}
 function loadCurrent() {
   const d = localStorage.getItem(KEY_CURRENT);
-  if (!d) return null;
-  try { return JSON.parse(localStorage.getItem(keyDay(d))); } catch (e) { return null; }
+  return d ? readDay(d) : null;
 }
 if (navigator.storage && navigator.storage.persist) { navigator.storage.persist(); }
 
@@ -168,13 +197,24 @@ function go(screen, extra) { view = Object.assign(view, { screen: screen, msg: n
 /* ---------- screens ---------- */
 function render() {
   const app = document.getElementById("app");
-  if (!day) { app.innerHTML = startScreen(); bindStart(); return; }
-  if (view.screen === "list") app.innerHTML = listScreen();
-  else if (view.screen === "close") app.innerHTML = closeScreen();
-  else if (view.screen === "saved") app.innerHTML = savedScreen();
-  else if (view.screen === "extra") app.innerHTML = extraScreen();
-  else app.innerHTML = stopScreen();
-  bind();
+  try {
+    if (!day) { app.innerHTML = startScreen(); bindStart(); return; }
+    if (view.screen === "list") app.innerHTML = listScreen();
+    else if (view.screen === "close") app.innerHTML = closeScreen();
+    else if (view.screen === "saved") app.innerHTML = savedScreen();
+    else if (view.screen === "extra") app.innerHTML = extraScreen();
+    else app.innerHTML = stopScreen();
+    bind();
+  } catch (e) {
+    // Never leave a dead screen: say what went wrong and offer a way out.
+    app.innerHTML = `<h1>Page fault</h1><div class="err">${esc(e && e.message)}</div>
+      <p>The day is still saved on the phone. Tell the office, and use the paper run order.</p>
+      <button class="small" id="faultBack">Back to the start</button>`;
+    document.getElementById("faultBack").onclick = () => {
+      if (day) { try { saveDay(); } catch (x) {} }
+      localStorage.removeItem(KEY_CURRENT); day = null; view = { screen: "start", stop: 0, msg: null }; render();
+    };
+  }
 }
 
 function startScreen() {
@@ -201,18 +241,31 @@ function bindStart() {
       try { run = JSON.parse(rd.result); } catch (e) { msg.innerHTML = '<div class="err">This file is not readable as a run file. Ask the office for a new one.</div>'; return; }
       const errs = checkRunFile(run);
       if (errs.length) { msg.innerHTML = '<div class="err"><b>Run file faults:</b><br>' + errs.map(esc).join("<br>") + "</div>"; file.value = ""; return; }
-      const existing = localStorage.getItem(keyDay(run.run_date));
-      if (existing) {
-        try { day = JSON.parse(existing); } catch (e) { day = null; }
-        if (day) { view.stop = firstOpen(); go(day.closed ? "saved" : "stop"); return; }
-      }
+      const saved = readDay(run.run_date);
+      if (saved && !saved.closed) { day = saved; view.stop = firstOpen(); go("stop"); return; }
       if (!driver) { msg.innerHTML = '<div class="err">Put in your name first, then load the file again.</div>'; file.value = ""; return; }
+      if (saved && saved.closed) {
+        pendingRun = { run: run, driver: driver };
+        msg.innerHTML = `<div class="err">A closed day for ${esc(run.run_date)} is already on this phone (${esc(saved.driver || "")}).</div>
+          <button class="small" id="openClosed">Open the closed day</button>
+          <button class="warn" id="startAgain">Start this run again (the closed day is kept as a copy)</button>`;
+        document.getElementById("openClosed").onclick = () => { day = saved; pendingRun = null; saveDay(); go("saved"); };
+        document.getElementById("startAgain").onclick = () => {
+          localStorage.setItem(keyDay(run.run_date) + ".closed." + Date.now(), JSON.stringify(saved));
+          localStorage.removeItem(keyDay(run.run_date));
+          localStorage.removeItem(keyTaps(run.run_date));
+          startDay(pendingRun.run, pendingRun.driver); pendingRun = null; view.stop = 0; go("stop");
+        };
+        file.value = "";
+        return;
+      }
       startDay(run, driver);
       view.stop = 0; go("stop");
     };
     rd.readAsText(f);
   });
 }
+let pendingRun = null;
 
 function stopScreen() {
   const s = day.stops[view.stop], n = day.stops.length, o = day.outcomes;
